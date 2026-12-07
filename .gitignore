@@ -1,0 +1,14 @@
+# Firmware e imagens da Apple: nunca versionar
+firmware/
+*.ipsw
+*.bin
+*.img3
+*.dmg
+bootrom*
+nand*/
+nor*
+*.tar.gz
+
+# Código e build do QEMU (ficam no WSL, fora do repositório)
+qemu-ios/
+build/
