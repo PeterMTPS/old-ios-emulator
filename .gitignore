@@ -12,3 +12,6 @@ nor*
 # QEMU source and build output (kept inside WSL, outside the repo); root only, so patches/qemu-ios stays
 /qemu-ios/
 /build/
+
+# Python bytecode
+__pycache__/

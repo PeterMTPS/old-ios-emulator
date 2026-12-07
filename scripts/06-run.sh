@@ -10,6 +10,8 @@
 # = and - = volume (patches/qemu-ios/0001). From a terminal:
 #   python3 tools/press-button.py home      (or: power, volup, voldown; --hold 4 for a long press)
 # The serial console log is ~/devices/<id>.overlay/serial.log.
+# Sound goes to Windows through WSLg's PulseAudio server (AUDIO=none to mute).
+# Shut iOS down cleanly from a terminal with: python3 tools/agent.py halt --quit
 set -euo pipefail
 
 ID=${1:?usage: $0 <device id, e.g. n88ap-7E18>}
@@ -49,12 +51,26 @@ print(m)
 EOF
 )
 
+# Sound: the 3GS's I2S port plays through QEMU's default audio backend (-audio, not -audiodev). WSLg runs a
+# PulseAudio server for Linux apps, so use it when it is there. AUDIO=none mutes; AUDIO=sdl is the other choice.
+if [ -z "${AUDIO:-}" ]; then
+  if [ -n "${PULSE_SERVER:-}" ] || [ -S /mnt/wslg/PulseServer ]; then AUDIO=pa; else AUDIO=none; fi
+fi
+[ "$AUDIO" = pa ] && [ -z "${PULSE_SERVER:-}" ] && export PULSE_SERVER=unix:/mnt/wslg/PulseServer
+
+# The web proxy the image's PAC names (10.0.2.100:3128; tools/web-proxy.py): slirp runs one copy per guest
+# connection (guestfwd cmd:). Copied beside the overlay so each start reads it from the Linux disk, not /mnt/c.
+tr -d '\r' < "$HERE/tools/web-proxy.py" > "$OV/web-proxy.py"
+PROXY="guestfwd=tcp:10.0.2.100:3128-cmd:/usr/bin/python3 -I $OV/web-proxy.py --stdio"
+case "$PROXY" in *,*) echo "the overlay path may not contain a comma: $OV" >&2; exit 1;; esac
+
 rm -f "$QMP"
 echo "Booting $ID (close the window or Ctrl-C here to stop)"
 echo "In the window: mouse = touch, H = Home, P = Power (hold to power off), = / - = volume"
+echo "Sound: $AUDIO"
 exec "$QEMU" -M "$MACHINE" \
-  -display sdl -no-shutdown -audio driver=none \
+  -display sdl -no-shutdown -audio driver="$AUDIO" \
   -serial "file:$OV/serial.log" \
-  -netdev user,id=wifi0,lan=off -netdev user,id=cell0,lan=off \
+  -netdev "user,id=wifi0,lan=off,$PROXY" -netdev "user,id=cell0,lan=off,$PROXY" \
   -qmp "unix:$QMP,server=on,wait=off" \
   "${@:2}"
