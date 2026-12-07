@@ -1,22 +1,35 @@
-# Old iOS on Windows (iPod touch 2G / iOS 3.1.3)
+# Old iOS on Windows (iPhone 3GS / iPhone 4 era)
 
 Scripts and notes for building and running the
 [samhenrigold/qemu-ios](https://github.com/samhenrigold/qemu-ios) emulator on Windows through WSL (Ubuntu).
-The fork emulates a 2nd-generation iPod touch running iOS 3.1.3, the same era and UI as the iPhone 3G/3GS.
 
-Upstream only ships a prebuilt macOS app. This repo builds it on Linux under Windows instead.
+Upstream's front end, [Light Touch](https://github.com/samhenrigold/LightTouchMac), is a Mac app.
+This repo builds the same pieces on Linux under Windows instead.
+
+## What the emulator can run
+
+| Machine (`-M`) | Device | iOS builds marked working upstream |
+|---|---|---|
+| `n88` | iPhone 3GS | 3.0 to 6.1.6 |
+| `iPhone-4` | iPhone 4 (GSM) | 4.0 to 7.1.2 |
+| `iPod-Touch` | iPod touch 2G | 2.1.1 to 4.2.1 |
+
+The iPhone 3GS and iPhone 4 boards boot through *kboot*: a device is prepared straight from Apple's
+stock IPSW by FirmwareKit (`firmwarekit create`, in LightTouchMac's `Packages/FirmwareKit`).
+No boot ROM dump is needed for them.
 
 ## Requirements
 
 - Windows 10/11 with WSL 2 and Ubuntu (`wsl --install`)
-- About 10 GB of free disk space
+- About 15 GB of free disk space
 
 ## Steps
 
 1. Dependencies: `wsl -d Ubuntu -- bash scripts/01-deps.sh`
 2. Build the emulator: *(work in progress)*
-3. Firmware: *(work in progress)*
-4. Run: *(work in progress)*
+3. Build FirmwareKit (Swift on Linux): *(work in progress)*
+4. Prepare a device from an IPSW: *(work in progress)*
+5. Run: *(work in progress)*
 
 ## Firmware
 
@@ -26,4 +39,5 @@ They live in `firmware/`, which `.gitignore` excludes.
 ## Credits
 
 - [devos50/qemu-ios](https://github.com/devos50/qemu-ios): the original project
-- [samhenrigold/qemu-ios](https://github.com/samhenrigold/qemu-ios): the iOS 3.1.3 fork
+- [samhenrigold/qemu-ios](https://github.com/samhenrigold/qemu-ios) and
+  [LightTouchMac](https://github.com/samhenrigold/LightTouchMac): the emulator and device tooling used here
