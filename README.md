@@ -26,7 +26,8 @@ No boot ROM dump is needed for them.
 ## Steps
 
 1. Dependencies: `wsl -d Ubuntu -- bash scripts/01-deps.sh`
-2. Build the emulator: *(work in progress)*
+2. Build the emulator: `wsl -d Ubuntu -- bash scripts/02-build-qemu.sh`
+   (tested with qemu-ios `5cf9781`; pin it with `QEMU_IOS_REV=<commit>`)
 3. Build FirmwareKit (Swift on Linux): *(work in progress)*
 4. Prepare a device from an IPSW: *(work in progress)*
 5. Run: *(work in progress)*
