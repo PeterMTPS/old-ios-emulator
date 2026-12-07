@@ -6,7 +6,8 @@
 # The prepared base (~/devices/<id>) stays read-only: the NAND writes go to an overlay and the NOR
 # to a writable copy, both in ~/devices/<id>.overlay. Delete that folder to erase the device.
 #
-# Input: the mouse is the touchscreen. Home and Power are buttons on the machine; press them with
+# Input: the mouse is the touchscreen. In the window, H = Home, P = Power (hold for power off),
+# = and - = volume (patches/qemu-ios/0001). From a terminal:
 #   python3 tools/press-button.py home      (or: power, volup, voldown; --hold 4 for a long press)
 # The serial console log is ~/devices/<id>.overlay/serial.log.
 set -euo pipefail
@@ -50,6 +51,7 @@ EOF
 
 rm -f "$QMP"
 echo "Booting $ID (close the window or Ctrl-C here to stop)"
+echo "In the window: mouse = touch, H = Home, P = Power (hold to power off), = / - = volume"
 exec "$QEMU" -M "$MACHINE" \
   -display sdl -no-shutdown -audio driver=none \
   -serial "file:$OV/serial.log" \

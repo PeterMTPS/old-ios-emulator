@@ -23,6 +23,22 @@ if [ -n "$REV" ]; then
   git -C "$SRC" checkout --detach FETCH_HEAD
 fi
 
+# This repo's changes to qemu-ios (patches/qemu-ios), applied once:
+# 0001 maps keys to the iPhone 3GS's buttons in the window (H Home, P Power, = and - volume).
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+for p in "$HERE"/patches/qemu-ios/*.patch; do
+  [ -e "$p" ] || continue
+  if git -C "$SRC" apply --check "$p" 2>/dev/null; then
+    git -C "$SRC" apply "$p"
+    echo "applied $(basename "$p")"
+  elif git -C "$SRC" apply --check --reverse "$p" 2>/dev/null; then
+    echo "already applied $(basename "$p")"
+  else
+    echo "cannot apply $(basename "$p") to this qemu-ios checkout" >&2
+    exit 1
+  fi
+done
+
 mkdir -p "$SRC/build"
 cd "$SRC/build"
 ../configure \

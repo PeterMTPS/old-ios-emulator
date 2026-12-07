@@ -44,8 +44,16 @@ Run each from this folder (`wsl -d Ubuntu -- bash scripts/...`).
 ### Using the device
 
 - The mouse is the touchscreen: drag "slide to unlock", click to tap.
-- Hardware buttons, from another terminal while it runs:
-  `python3 tools/press-button.py home`, `python3 tools/press-button.py power --hold 4`.
+- Hardware buttons, with the emulator window focused:
+
+  | Key | Button |
+  |---|---|
+  | `H` or `Home` | Home |
+  | `P` or `End` | Power (hold it for "slide to power off") |
+  | `=` / `-` | Volume up / down |
+
+  (`patches/qemu-ios/0001`; the iPhone 3GS and iPod touch 3G machines.) From another terminal,
+  `python3 tools/press-button.py home` does the same.
   The lock screen turns the digitizer off after a few idle seconds: press Home before dragging.
 - `python3 tools/screenshot.py shot.png` saves the screen; `python3 tools/swipe.py X1 Y1 X2 Y2` drags.
 - The device's changes live in `~/devices/<id>.overlay`; delete that folder to erase it.
