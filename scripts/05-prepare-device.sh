@@ -2,6 +2,14 @@
 # Prepares an emulated device from a stock IPSW with firmwarekit, on Linux.
 #
 #   bash scripts/05-prepare-device.sh n88ap-7E18          # iPhone 3GS, iOS 3.1.3
+#   JAILBREAK=1 bash scripts/05-prepare-device.sh n88ap-7E18   # the same, with Cydia
+#
+# JAILBREAK=1 adds Cydia as the jailbreaks of the time left it (firmwarekit create --jailbreak): saurik's
+# bootstrap (Cydia, apt, bash and the base command-line tools), Substrate, and Cydia HTTPatch so 3.x's Cydia
+# reaches its repositories over http. FirmwareKit downloads those three files once (about 8 MB, from
+# github.com/LukeZGD/Legacy-iOS-Kit at a pinned commit, each checked by SHA-1) into ~/firmware-cache/Jailbreak.
+#
+# A device that is already there is moved, with its overlay (what the device saved), to ~/devices/backups.
 #
 # What it needs and sets up:
 #   - firmwarekit (scripts/04-build-firmwarekit.sh) and qemu-system-arm (scripts/02-build-qemu.sh)
@@ -22,6 +30,10 @@ RELEASE=${LIGHTTOUCH_RELEASE:-v1.0-2026.11.30}
 GUEST=${GUEST_DIR:-$HOME/guest-unpacked}
 OUT=${DEVICE_DIR:-$HOME/devices}/$ID
 LANG_TAG=${DEVICE_LANGUAGE:-en-US}
+# The decrypted IPSW is kept here between preparations; Cydia's bootstrap goes beside it (Jailbreak/).
+CACHE=${FIRMWARE_CACHE:-$HOME/firmware-cache}/Decrypted
+EXTRA=()
+[ "${JAILBREAK:-0}" = 1 ] && EXTRA+=(--jailbreak)
 
 [ -x "$FK" ] || { echo "firmwarekit not built: run scripts/04-build-firmwarekit.sh" >&2; exit 1; }
 
@@ -63,10 +75,18 @@ if [ ! -f "$GUEST/guest-tools/it_pbd" ]; then
   python3 "$HERE/tools/aar-extract.py" "$DL/guest.aar" "$GUEST"
 fi
 
-rm -rf "$OUT"
-mkdir -p "$(dirname "$OUT")"
+# Never reuse an old overlay over a new base: keep both aside.
+if [ -e "$OUT" ] || [ -e "$OUT.overlay" ]; then
+  KEEP=$(dirname "$OUT")/backups/$ID-$(date +%Y%m%d-%H%M%S)
+  mkdir -p "$KEEP"
+  for d in "$OUT" "$OUT.overlay"; do
+    if [ -e "$d" ]; then mv "$d" "$KEEP/"; fi
+  done
+  echo "Previous device moved to $KEEP"
+fi
+mkdir -p "$(dirname "$OUT")" "$CACHE"
 "$FK" create --catalog "$CATALOG" --id "$ID" --ipsw "$IPSW" --out "$OUT" \
-  --hfs writer --language "$LANG_TAG" \
+  --hfs writer --language "$LANG_TAG" --cache "$CACHE" "${EXTRA[@]}" \
   --helper "$HOME/bin/LightTouchDevice" --guest-tools "$GUEST/guest-tools" \
   2> >(grep -v '"event":"progress"' >&2)
 echo "Device ready: $OUT"
