@@ -6,6 +6,9 @@ Scripts and notes for building and running the
 Upstream's front end, [Light Touch](https://github.com/samhenrigold/LightTouchMac), is a Mac app.
 This repo builds the same pieces on Linux under Windows instead.
 
+**Status:** an iPhone 3GS on iOS 3.1.3 (`n88ap-7E18`) prepares from the stock IPSW and boots to the
+lock screen and the Home screen in a window, with touch (the mouse) and the Home button working.
+
 ## What the emulator can run
 
 | Machine (`-M`) | Device | iOS builds marked working upstream |
@@ -16,42 +19,61 @@ This repo builds the same pieces on Linux under Windows instead.
 
 The iPhone 3GS and iPhone 4 boards boot through *kboot*: a device is prepared straight from Apple's
 stock IPSW by FirmwareKit (`firmwarekit create`, in LightTouchMac's `Packages/FirmwareKit`).
-No boot ROM dump is needed for them.
+No boot ROM dump is needed for them. Only `n88ap-7E18` has been tried on Linux so far.
 
 ## Requirements
 
-- Windows 10/11 with WSL 2 and Ubuntu (`wsl --install`)
+- Windows 10/11 with WSL 2 and Ubuntu (`wsl --install`); WSLg shows the emulator's window
 - About 15 GB of free disk space
 
 ## Steps
 
-1. Dependencies: `wsl -d Ubuntu -- bash scripts/01-deps.sh`
-2. Build the emulator: `wsl -d Ubuntu -- bash scripts/02-build-qemu.sh`
+Run each from this folder (`wsl -d Ubuntu -- bash scripts/...`).
+
+1. Dependencies (asks for your Linux password): `scripts/01-deps.sh`
+2. Build the emulator: `scripts/02-build-qemu.sh`
    (tested with qemu-ios `5cf9781`; pin it with `QEMU_IOS_REV=<commit>`)
-3. Download an IPSW (checked against the catalog's SHA-1):
-   `wsl -d Ubuntu -- bash scripts/03-download-ipsw.sh n88ap-7E18` (iPhone 3GS, iOS 3.1.3, 305 MB)
-4. Build FirmwareKit (Swift on Linux, needs a Swift 6 toolchain from swiftly):
-   `wsl -d Ubuntu -- bash scripts/04-build-firmwarekit.sh` (tested with Swift 6.4.3, LightTouchMac `b735960`)
-5. Prepare a device from the IPSW: *(work in progress)*
-6. Run: *(work in progress)*
+3. Download an IPSW, checked against the catalog's SHA-1:
+   `scripts/03-download-ipsw.sh n88ap-7E18` (iPhone 3GS, iOS 3.1.3, 305 MB)
+4. Install Swift 6 with [swiftly](https://www.swift.org/install/linux/), then build FirmwareKit:
+   `scripts/04-build-firmwarekit.sh` (tested with Swift 6.4.3, LightTouchMac `b735960`; ~9 min)
+5. Prepare the device: `scripts/05-prepare-device.sh n88ap-7E18` (~4 min; the first run also downloads
+   Light Touch's release, 395 MB, for its prebuilt guest tools)
+6. Run it: `scripts/06-run.sh n88ap-7E18`
+
+### Using the device
+
+- The mouse is the touchscreen: drag "slide to unlock", click to tap.
+- Hardware buttons, from another terminal while it runs:
+  `python3 tools/press-button.py home`, `python3 tools/press-button.py power --hold 4`.
+  The lock screen turns the digitizer off after a few idle seconds: press Home before dragging.
+- `python3 tools/screenshot.py shot.png` saves the screen; `python3 tools/swipe.py X1 Y1 X2 Y2` drags.
+- The device's changes live in `~/devices/<id>.overlay`; delete that folder to erase it.
+  The serial console is `~/devices/<id>.overlay/serial.log`.
 
 ## Notes on the Linux port
 
 - **`tools/LightTouchDevice`**: `firmwarekit create` boots the device a few times while preparing it,
   through the LightTouchDevice helper. Only the macOS helper implements those `oneshot` boots, so this
-  Python stand-in runs them with the `qemu-system-arm` built in step 2 (and answers the `machines`
-  query from qemu-ios's own device table). Install it with
-  `mkdir -p ~/bin && tr -d '\r' < tools/LightTouchDevice > ~/bin/LightTouchDevice && chmod +x ~/bin/LightTouchDevice`
-  and pass `--helper ~/bin/LightTouchDevice`.
+  Python stand-in runs them with the `qemu-system-arm` built in step 2, and answers the `machines`
+  query from qemu-ios's own device table.
 - **Guest tools**: the device build installs small helpers inside iOS (`it_pbd`, AppSync, the GL front end...).
-  Building them needs the iPhone OS 3.1.3 SDK's libSystem stub and Apple's `ld`, which are not available
-  on Linux.
-- **Volumes**: off macOS, pass `--hfs writer` (FirmwareKit's own HFS+ writer instead of `hdiutil`/`diskutil`).
+  Building them needs the iPhone OS 3.1.3 SDK's libSystem stub and Apple's `ld`, which Linux does not have.
+  Light Touch's release ships them prebuilt in `Resources/Guest/guest.aar`, an Apple Archive;
+  `tools/aar-extract.py` unpacks it (LZFSE from [lzfse/lzfse](https://github.com/lzfse/lzfse)).
+- **FirmwareKit patch** (`patches/LightTouchMac/0001-…`): on Linux, `MountedVolume.item` followed symlinks,
+  so the dangling `/private/var/db/timezone/localtime` link looked missing ("copy: no db/timezone/localtime")
+  and every mode in the `/private/var` seed was flattened. It now uses `lstat`, as macOS does.
+- **QEMU needs a crypto library** (`--enable-nettle`): the CDMA AES model uses QEMU's crypto API. Without one,
+  AES-256 fails and iOS panics at root mount with "CDMA M2M error interrupt".
+- **Volumes**: off macOS, `--hfs writer` (FirmwareKit's own HFS+ writer instead of `hdiutil`/`diskutil`).
+- **Not built**: ANGLE (the host side of the guest GL bridge). iOS 3.1.3's Lock and Home screens draw
+  without it; OpenGL ES apps and games likely will not.
 
 ## Firmware
 
-This repository **contains no Apple files** (IPSW, bootrom, NOR, NAND).
-They live in `firmware/`, which `.gitignore` excludes.
+This repository **contains no Apple files** (IPSW, bootrom, NOR, NAND, guest images). They stay in WSL
+(`~/firmware`, `~/devices`), and `.gitignore` excludes the usual names.
 
 ## Credits
 
