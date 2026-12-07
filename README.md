@@ -28,9 +28,11 @@ No boot ROM dump is needed for them.
 1. Dependencies: `wsl -d Ubuntu -- bash scripts/01-deps.sh`
 2. Build the emulator: `wsl -d Ubuntu -- bash scripts/02-build-qemu.sh`
    (tested with qemu-ios `5cf9781`; pin it with `QEMU_IOS_REV=<commit>`)
-3. Build FirmwareKit (Swift on Linux): *(work in progress)*
-4. Prepare a device from an IPSW: *(work in progress)*
-5. Run: *(work in progress)*
+3. Download an IPSW (checked against the catalog's SHA-1):
+   `wsl -d Ubuntu -- bash scripts/03-download-ipsw.sh n88ap-7E18` (iPhone 3GS, iOS 3.1.3, 305 MB)
+4. Build FirmwareKit (Swift on Linux): *(work in progress)*
+5. Prepare a device from the IPSW: *(work in progress)*
+6. Run: *(work in progress)*
 
 ## Firmware
 
