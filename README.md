@@ -35,6 +35,19 @@ No boot ROM dump is needed for them.
 5. Prepare a device from the IPSW: *(work in progress)*
 6. Run: *(work in progress)*
 
+## Notes on the Linux port
+
+- **`tools/LightTouchDevice`**: `firmwarekit create` boots the device a few times while preparing it,
+  through the LightTouchDevice helper. Only the macOS helper implements those `oneshot` boots, so this
+  Python stand-in runs them with the `qemu-system-arm` built in step 2 (and answers the `machines`
+  query from qemu-ios's own device table). Install it with
+  `mkdir -p ~/bin && tr -d '\r' < tools/LightTouchDevice > ~/bin/LightTouchDevice && chmod +x ~/bin/LightTouchDevice`
+  and pass `--helper ~/bin/LightTouchDevice`.
+- **Guest tools**: the device build installs small helpers inside iOS (`it_pbd`, AppSync, the GL front end...).
+  Building them needs the iPhone OS 3.1.3 SDK's libSystem stub and Apple's `ld`, which are not available
+  on Linux.
+- **Volumes**: off macOS, pass `--hfs writer` (FirmwareKit's own HFS+ writer instead of `hdiutil`/`diskutil`).
+
 ## Firmware
 
 This repository **contains no Apple files** (IPSW, bootrom, NOR, NAND).

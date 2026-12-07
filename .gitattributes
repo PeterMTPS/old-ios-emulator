@@ -1,1 +1,2 @@
 *.sh text eol=lf
+tools/LightTouchDevice text eol=lf

@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""Stand-in for LightTouchMac's LightTouchDevice helper, for firmwarekit's one-shot boots on Linux.
+
+firmwarekit (FirmwareKit's `create`) boots the device a few times while preparing it (the seal and
+keybag boots). On macOS it spawns LightTouchDevice, which loads libqemu-arm.dylib. Only the macOS
+helper implements the `oneshot` launch mode, so this script does the same job with a plain
+qemu-system-arm process:
+
+  - its one argument is the HelperLaunch JSON: {"mode": {"oneshot": {"config": "<path>"}}, ...}
+  - the config names the QEMU argv, the serial log, a stop marker / pattern, an optional powerdown
+    marker and delay, and a timeout (LightTouchDevice/main.swift, OneShotConfig)
+  - it prints one {"event": "oneshot", ...} line on stdout and exits as the original does:
+    0 when the marker was seen, QEMU's code when the guest halted, 124 on timeout
+
+It also answers the `machines` launch (the machine list firmwarekit checks first), from the table in
+qemu-ios's contrib/ios-app/qemu-ios-ui.c.
+
+Environment:
+  QEMU_IOS_DIR   qemu-ios checkout (default ~/qemu-ios)
+  LTM_QEMU_BIN   qemu-system-arm to run (default $QEMU_IOS_DIR/build/qemu-system-arm)
+"""
+
+import ctypes
+import json
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+QEMU_SRC = os.environ.get("QEMU_IOS_DIR", os.path.expanduser("~/qemu-ios"))
+QEMU = os.environ.get("LTM_QEMU_BIN", os.path.join(QEMU_SRC, "build/qemu-system-arm"))
+
+
+def log(msg):
+    sys.stderr.write(f"LightTouchDevice (shim): {msg}\n")
+    sys.stderr.flush()
+
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj, sort_keys=True) + "\n")
+    sys.stdout.flush()
+
+
+def qmp(sock_path, command):
+    """Sends one QMP command; returns True when QEMU accepted it."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(3)
+            s.connect(sock_path)
+            f = s.makefile("rwb")
+            f.readline()  # greeting
+            f.write(b'{"execute": "qmp_capabilities"}\n')
+            f.flush()
+            f.readline()
+            f.write(json.dumps({"execute": command}).encode() + b"\n")
+            f.flush()
+            f.readline()
+        return True
+    except OSError as e:
+        log(f"qmp {command}: {e}")
+        return False
+
+
+def die_with_parent():
+    # Linux: QEMU gets SIGTERM if this process goes away.
+    try:
+        ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+    except OSError:
+        pass
+
+
+def qemu_argv(boot_argv, qmp_sock):
+    argv = list(boot_argv)
+    if argv and not argv[0].startswith("-"):
+        argv = argv[1:]  # the program name the library would have seen
+    if "-display" not in argv and "-nographic" not in argv:
+        argv += ["-display", "none"]
+    return [QEMU] + argv + ["-qmp", f"unix:{qmp_sock},server=on,wait=off"]
+
+
+def run_oneshot(config_path):
+    with open(config_path) as fh:
+        config = json.load(fh)
+    boot = config["boot"]
+    serial_log = config["serialLog"]
+    stop_marker = config.get("stopMarker")
+    stop_pattern = config.get("stopPattern")
+    powerdown_marker = config.get("powerdownMarker")
+    powerdown_delay = float(config.get("powerdownDelay") or 0)
+    timeout = float(config["timeout"])
+
+    qmp_sock = os.path.join(tempfile.mkdtemp(prefix="ltd-shim-"), "qmp.sock")
+    argv = qemu_argv(boot.get("argv", []), qmp_sock)
+    env = dict(os.environ)
+    env.update(boot.get("environment") or {})
+    log("exec " + " ".join(argv))
+
+    start = time.monotonic()
+    proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=sys.stderr,
+                            preexec_fn=die_with_parent)
+
+    state = {"marker": False, "stopping": False}
+
+    def quit_qemu(*_):
+        state["stopping"] = True
+        if proc.poll() is None and not qmp(qmp_sock, "quit"):
+            proc.terminate()
+
+    signal.signal(signal.SIGTERM, quit_qemu)
+    signal.signal(signal.SIGINT, quit_qemu)
+
+    def finish(exited, code):
+        emit({"event": "oneshot", "exited": exited, "exitCode": code, "marker": state["marker"],
+              "seconds": time.monotonic() - start})
+        sys.exit(0 if state["marker"] else (code & 0xff if exited else 124))
+
+    def read_serial():
+        try:
+            with open(serial_log, encoding="latin-1") as fh:
+                return fh.read()
+        except OSError:
+            return ""
+
+    powering_down_at = None
+    asked_powerdown = False
+    while True:
+        rc = proc.poll()
+        if rc is not None:
+            log(f"qemu exited {rc}")
+            finish(exited=not state["stopping"], code=rc)
+        time.sleep(0.5)
+        text = None
+        if powerdown_marker and powering_down_at is None:
+            text = read_serial()
+            if powerdown_marker in text:
+                powering_down_at = time.monotonic() + powerdown_delay
+        if powering_down_at is not None and not asked_powerdown and time.monotonic() >= powering_down_at:
+            asked_powerdown = True
+            log("powerdown")
+            qmp(qmp_sock, "system_powerdown")
+        if stop_marker or stop_pattern:
+            text = text if text is not None else read_serial()
+            if stop_marker and stop_marker in text:
+                state["marker"] = True
+            if stop_pattern and re.search(stop_pattern, text.replace("\n", "")):
+                state["marker"] = True
+        if state["marker"] or time.monotonic() - start > timeout:
+            log("marker seen" if state["marker"] else "timed out")
+            quit_qemu()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            finish(exited=False, code=-1)
+
+
+def machines():
+    """The machines launch: {"dylibPath", "machines": [DeviceInfo]}, read from qemu-ios's own table
+    (contrib/ios-app/qemu-ios-ui.c, ios_devices[]) so it follows the emulator that was built."""
+    src = os.path.join(QEMU_SRC, "contrib/ios-app/qemu-ios-ui.c")
+    with open(src) as fh:
+        text = fh.read()
+    macros = {m.group(1): m.group(2).split("/*")[0].strip()
+              for m in re.finditer(r"^#define\s+(\w+_PANEL)\s+(.+)$", text, re.M)}
+    table = re.search(r"ios_devices\[\]\s*=\s*\{(.*?)\n\};", text, re.S).group(1)
+    out = []
+    for row in re.finditer(r'\{\s*"([^"]+)",\s*"([^"]+)",([^}]*)\}', table):
+        fields = [f.strip() for f in row.group(3).split(",") if f.strip()]
+        expanded = []
+        for f in fields:
+            expanded += [x.strip() for x in macros[f].split(",")] if f in macros else [f]
+        nums = [eval(x, {}) if x not in ("true", "false") else x == "true" for x in expanded]
+        w, h, scale, orient, cell, usb, compass, _charger, pmin, pmaxw, pmaxh, pstep, pmaxpix = nums
+        out.append({
+            "machine": row.group(1), "board": row.group(2),
+            "screenWidth": w, "screenHeight": h, "screenScale": scale, "defaultOrientation": orient,
+            "hasCellular": cell, "hasUSBHost": usb, "hasCompass": compass,
+            "panelMin": pmin, "panelMaxWidth": pmaxw, "panelMaxHeight": pmaxh,
+            "panelWidthStep": pstep, "panelMaxPixels": int(pmaxpix),
+        })
+    sys.stdout.write(json.dumps({"dylibPath": QEMU, "machines": out}) + "\n")
+    sys.exit(0)
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.stderr.write("LightTouchDevice takes one argument, its launch as JSON\n")
+        sys.exit(64)
+    launch = json.loads(sys.argv[1])
+    mode = launch.get("mode", {})
+    if "oneshot" in mode:
+        run_oneshot(mode["oneshot"]["config"])
+    if "machines" in mode:
+        machines()
+    log(f"unsupported launch mode {list(mode)}; only oneshot and machines are implemented")
+    sys.exit(64)
+
+
+if __name__ == "__main__":
+    main()
