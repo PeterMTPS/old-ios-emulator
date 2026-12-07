@@ -30,7 +30,8 @@ No boot ROM dump is needed for them.
    (tested with qemu-ios `5cf9781`; pin it with `QEMU_IOS_REV=<commit>`)
 3. Download an IPSW (checked against the catalog's SHA-1):
    `wsl -d Ubuntu -- bash scripts/03-download-ipsw.sh n88ap-7E18` (iPhone 3GS, iOS 3.1.3, 305 MB)
-4. Build FirmwareKit (Swift on Linux): *(work in progress)*
+4. Build FirmwareKit (Swift on Linux, needs a Swift 6 toolchain from swiftly):
+   `wsl -d Ubuntu -- bash scripts/04-build-firmwarekit.sh` (tested with Swift 6.4.3, LightTouchMac `b735960`)
 5. Prepare a device from the IPSW: *(work in progress)*
 6. Run: *(work in progress)*
 
