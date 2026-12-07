@@ -64,13 +64,28 @@ tr -d '\r' < "$HERE/tools/web-proxy.py" > "$OV/web-proxy.py"
 PROXY="guestfwd=tcp:10.0.2.100:3128-cmd:/usr/bin/python3 -I $OV/web-proxy.py --stdio"
 case "$PROXY" in *,*) echo "the overlay path may not contain a comma: $OV" >&2; exit 1;; esac
 
-rm -f "$QMP"
+run() {
+  rm -f "$QMP"
+  "$QEMU" -M "$MACHINE" \
+    -display sdl -no-shutdown -audio driver="$1" \
+    -serial "file:$OV/serial.log" \
+    -netdev "user,id=wifi0,lan=off,$PROXY" -netdev "user,id=cell0,lan=off,$PROXY" \
+    -qmp "unix:$QMP,server=on,wait=off" \
+    "${@:2}"
+}
+
 echo "Booting $ID (close the window or Ctrl-C here to stop)"
 echo "In the window: mouse = touch, H = Home, P = Power (hold to power off), = / - = volume"
 echo "Sound: $AUDIO"
-exec "$QEMU" -M "$MACHINE" \
-  -display sdl -no-shutdown -audio driver="$AUDIO" \
-  -serial "file:$OV/serial.log" \
-  -netdev "user,id=wifi0,lan=off,$PROXY" -netdev "user,id=cell0,lan=off,$PROXY" \
-  -qmp "unix:$QMP,server=on,wait=off" \
-  "${@:2}"
+START=$SECONDS
+STATUS=0
+run "$AUDIO" "${@:2}" || STATUS=$?
+# QEMU refuses to start when its audio backend fails, as WSLg's PulseAudio server can after WSL ran out of
+# memory ("Wrong context state", after a 30 s timeout): start again without sound (wsl --shutdown brings the
+# server back). Closing the window exits 0, so only a failed start is retried.
+if [ "$STATUS" -ne 0 ] && [ "$AUDIO" != none ] && [ $((SECONDS - START)) -lt 90 ]; then
+  echo "The audio server ($AUDIO) did not answer: starting without sound" >&2
+  STATUS=0
+  run none "${@:2}" || STATUS=$?
+fi
+exit "$STATUS"
