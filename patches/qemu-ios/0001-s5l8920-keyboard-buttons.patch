@@ -1,0 +1,79 @@
+diff --git a/hw/arm/s5l8920.c b/hw/arm/s5l8920.c
+index 0b4eae1..f8483a0 100644
+--- a/hw/arm/s5l8920.c
++++ b/hw/arm/s5l8920.c
+@@ -65,6 +65,7 @@
+ #include "hw/arm/ipod-agent.h"
+ #include "qemu/guest-random.h"
+ #include "hw/misc/ios_vibrator.h"
++#include "ui/input.h"
+ 
+ /* Addresses and interrupts: N18AP 8C148 DT (arm-io maps child offsets at 0x80000000). */
+ #define S5L8920_DRAM_BASE       0x40000000
+@@ -702,6 +703,15 @@ static void s5l8920_bt_rxdma(void *opaque, int n, int level)
+     }
+ }
+ 
++static void s5l8920_kbd_event(DeviceState *dev, QemuConsole *src, InputEvent *evt);
++
++/* Host keys for the hardware buttons in a QEMU window (s5l8920_kbd_event). */
++static const QemuInputHandler s5l8920_kbd_handler = {
++    .name  = "S5L8920 Buttons",
++    .mask  = INPUT_EVENT_MASK_KEY,
++    .event = s5l8920_kbd_event,
++};
++
+ static void s5l8920_init(MachineState *machine)
+ {
+     S5L8920MachineState *s = S5L8920_MACHINE(machine);
+@@ -1155,6 +1165,7 @@ static void s5l8920_init(MachineState *machine)
+     s->ap_off_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, s5l8920_ap_cut, s);
+     qemu_register_powerdown_notifier(&s5l8920_powerdown_notifier);
+     qemu_register_reset(s5l8920_cpu_reset, s);
++    qemu_input_handler_register(s->gpio, &s5l8920_kbd_handler);
+ }
+ 
+ static char *s5l8920_get_kboot(Object *obj, Error **errp)
+@@ -1261,6 +1272,42 @@ void s5l8920_press_button(IPodTouchButton button, bool down)
+     }
+ }
+ 
++/*
++ * The hardware buttons from the keyboard of a QEMU window (-display sdl/gtk), as the iPod touch
++ * 2G's: H (or the Home key) Home, P (or End) Power, = and - the volume. These boards have no
++ * USB keyboard for the guest, so the plain keys are free. A key held is a button held (hold P
++ * for "slide to power off"); auto-repeat's extra downs are dropped.
++ */
++static void s5l8920_kbd_event(DeviceState *dev, QemuConsole *src, InputEvent *evt)
++{
++    S5L8920MachineState *s = (S5L8920MachineState *)
++        object_dynamic_cast(OBJECT(qdev_get_machine()), TYPE_S5L8920_MACHINE);
++    static bool held[4];
++    const S5L8920Buttons *b;
++    bool down;
++    int i, pin;
++
++    if (!s || evt->type != INPUT_EVENT_KIND_KEY) {
++        return;
++    }
++    b = &s->board->buttons;
++    down = evt->u.key.data->down;
++    switch (qemu_input_key_value_to_qcode(evt->u.key.data->key)) {
++    case Q_KEY_CODE_H:
++    case Q_KEY_CODE_HOME:  i = 0; pin = b->menu; break;
++    case Q_KEY_CODE_P:
++    case Q_KEY_CODE_END:   i = 1; pin = b->hold; break;
++    case Q_KEY_CODE_EQUAL: i = 2; pin = b->volup; break;
++    case Q_KEY_CODE_MINUS: i = 3; pin = b->voldown; break;
++    default: return;
++    }
++    if (held[i] == down) {
++        return;
++    }
++    held[i] = down;
++    s5l8920_set_button(s, pin, down);
++}
++
+ bool ipod_touch_mipi_dsi_panel_off(void);   /* hw/arm/ipod_touch_mipi_dsi.c */
+ 
+ /* The guest's power-off command reached the PMU: 5.x's halt then restarts through it, so this, not a

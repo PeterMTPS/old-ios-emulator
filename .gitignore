@@ -9,6 +9,6 @@ nand*/
 nor*
 *.tar.gz
 
-# QEMU source and build output (kept inside WSL, outside the repo)
-qemu-ios/
-build/
+# QEMU source and build output (kept inside WSL, outside the repo); root only, so patches/qemu-ios stays
+/qemu-ios/
+/build/
