@@ -6,6 +6,8 @@
 #   ("relocation R_X86_64_32 ... can not be used when making a PIE object").
 # - libcrypto is linked explicitly (hw/arm/ipod_touch_pke.c uses OpenSSL's BN_* API).
 # - SDL is on, so the emulator can open a window through WSLg.
+# - nettle is required: the CDMA AES model goes through QEMU's crypto API, and without a crypto library
+#   AES-256 fails ("no crypto library enabled in build") and iOS panics with "CDMA M2M error interrupt".
 # - Stock FFmpeg from apt: only H.264 video playback in the guest needs upstream's patch.
 # - No ANGLE: the guest GL bridge builds as a stub, so GL apps will not draw.
 set -euo pipefail
@@ -27,6 +29,7 @@ cd "$SRC/build"
   --target-list=arm-softmmu \
   --enable-sdl --enable-slirp \
   --disable-capstone --disable-fuse --disable-werror \
+  --enable-nettle \
   --extra-ldflags=-lcrypto
 ninja -j"$(nproc)" qemu-system-arm
 

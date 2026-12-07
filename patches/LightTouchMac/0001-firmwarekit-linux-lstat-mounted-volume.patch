@@ -1,0 +1,35 @@
+diff --git a/Packages/FirmwareKit/Sources/FirmwareKit/VolumeMount/MountedVolume.swift b/Packages/FirmwareKit/Sources/FirmwareKit/VolumeMount/MountedVolume.swift
+index ea9d112..98b2f35 100644
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/VolumeMount/MountedVolume.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/VolumeMount/MountedVolume.swift
+@@ -32,6 +32,30 @@ public final class MountedVolume: VolumeFiles {
+                         / 1e9
+                 )
+             )
++        #elseif os(Linux)
++            // lstat, as macOS's DevicePath.status: a link is reported as itself (a dangling one, such as
++            // /private/var/db/timezone/localtime, included), with its real mode, owner and date.
++            var st = stat()
++            guard lstat(url(path).path, &st) == 0 else {
++                if errno == ENOENT || errno == ENOTDIR { return nil }
++                throw FirmwareError(.internal, "lstat \(path): \(String(cString: strerror(errno)))")
++            }
++            let kind: VolumeItem.Kind =
++                switch st.st_mode & S_IFMT {
++                case S_IFDIR: .folder
++                case S_IFLNK: .symlink
++                default: .file
++                }
++            return VolumeItem(
++                kind: kind,
++                uid: st.st_uid,
++                gid: st.st_gid,
++                mode: UInt16(truncatingIfNeeded: st.st_mode),
++                size: kind == .folder ? 0 : UInt64(st.st_size),
++                modified: Date(
++                    timeIntervalSince1970: TimeInterval(st.st_mtim.tv_sec) + TimeInterval(st.st_mtim.tv_nsec) / 1e9
++                )
++            )
+         #else
+             let u = url(path)
+             guard FileManager.default.fileExists(atPath: u.path) else { return nil }

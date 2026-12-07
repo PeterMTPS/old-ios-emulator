@@ -19,6 +19,21 @@ if [ -n "$REV" ]; then
   git -C "$LTM" checkout --detach FETCH_HEAD
 fi
 
+# This repo's fixes for FirmwareKit on Linux (patches/LightTouchMac), applied once.
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+for p in "$HERE"/patches/LightTouchMac/*.patch; do
+  [ -e "$p" ] || continue
+  if git -C "$LTM" apply --check --ignore-whitespace "$p" 2>/dev/null; then
+    git -C "$LTM" apply --ignore-whitespace "$p"
+    echo "applied $(basename "$p")"
+  elif git -C "$LTM" apply --check --reverse --ignore-whitespace "$p" 2>/dev/null; then
+    echo "already applied $(basename "$p")"
+  else
+    echo "cannot apply $(basename "$p") to this LightTouchMac checkout" >&2
+    exit 1
+  fi
+done
+
 cd "$LTM/Packages/FirmwareKit"
 swift build -c release --product firmwarekit
 BIN=$(swift build -c release --show-bin-path)/firmwarekit
