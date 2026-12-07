@@ -1,0 +1,62 @@
+diff --git a/Packages/FirmwareKit/Sources/FirmwareKit/HFSPlus/HFSPlusWriter+Format.swift b/Packages/FirmwareKit/Sources/FirmwareKit/HFSPlus/HFSPlusWriter+Format.swift
+index 9731fd2..eea6515 100644
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/HFSPlus/HFSPlusWriter+Format.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/HFSPlus/HFSPlusWriter+Format.swift
+@@ -129,8 +129,14 @@ extension HFSPlusWriter {
+         putBE32(&root, 4, journaled ? 2 : 0)
+         putBE32(&root, 8, rootID)
+         for i in 0..<4 { putBE32(&root, 12 + 4 * i, date) }
+-        putBE32(&root, 32, getuid())
+-        putBE32(&root, 36, getgid())
++        #if os(Linux)
++            // root:wheel, as iOS's own volumes have it: the Linux user's ID means nothing in the guest.
++            putBE32(&root, 32, 0)
++            putBE32(&root, 36, 0)
++        #else
++            putBE32(&root, 32, getuid())
++            putBE32(&root, 36, getgid())
++        #endif
+         putBE16(&root, 42, 0o40755)
+         putBE32(&root, 80, 126)  // kTextEncodingMacUnicode, as newfs_hfs writes the root's
+         catalog[key(1, volumeName)] = root
+diff --git a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/Cydia.swift b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/Cydia.swift
+index be89b44..07c71d9 100644
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/Cydia.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/SystemEdits/Cydia.swift
+@@ -214,8 +214,14 @@ extension SystemEdits {
+ 
+     /// A `tar -tv` line of a regular file with the set-user-ID or set-group-ID bit: its path and full permission
+     /// bits ("-rwsr-sr-x  0 root wheel 133808 Feb 15  2017 ./usr/libexec/cydia/cydo" is 0o6755).
++    /// GNU tar (Linux) lists the same member as "-rwsr-sr-x root/wheel 133808 2017-02-16 00:44 ./usr/libexec/cydia/cydo".
+     static func specialMode(_ line: String) -> (path: String, mode: UInt16)? {
+-        let fields = line.split(separator: " ", maxSplits: 8, omittingEmptySubsequences: true)
++        var fields = line.split(separator: " ", maxSplits: 8, omittingEmptySubsequences: true)
++        if fields.count >= 2, fields[1].contains("/") {
++            let gnu = line.split(separator: " ", maxSplits: 5, omittingEmptySubsequences: true)
++            guard gnu.count == 6 else { return nil }
++            fields = Array(gnu.prefix(1)) + Array(repeating: "", count: 7) + [gnu[5]]
++        }
+         guard fields.count == 9, fields[0].count == 10, fields[0].first == "-" else { return nil }
+         let p = Array(fields[0].dropFirst())
+         var mode: UInt16 = 0
+diff --git a/Packages/FirmwareKit/Tests/FirmwareKitTests/JailbreakTests.swift b/Packages/FirmwareKit/Tests/FirmwareKitTests/JailbreakTests.swift
+index 977afe3..b725f36 100644
+--- a/Packages/FirmwareKit/Tests/FirmwareKitTests/JailbreakTests.swift
++++ b/Packages/FirmwareKit/Tests/FirmwareKitTests/JailbreakTests.swift
+@@ -325,6 +325,16 @@ struct CydiaInstallTests {
+         #expect(SystemEdits.specialMode("-rwxr-xr-x  0 root   wheel  1 Oct 13  2015 ./bin/bash") == nil)
+         #expect(SystemEdits.specialMode("drwxrwsr-x  0 root   authedusers  0 Oct 28  2006 ./private/var/local/") == nil)
+         #expect(SystemEdits.specialMode("-rwsr-xr-x  0 root  wheel  9 Oct 13  2015 ./a b")! == ("a b", 0o4755))
++        // GNU tar (Linux) lays the same lines out as owner/group, size, ISO date, time, name
++        #expect(
++            SystemEdits.specialMode("-rwsr-sr-x root/wheel        133808 2017-02-16 00:44 ./usr/libexec/cydia/cydo")! == (
++                "usr/libexec/cydia/cydo", 0o6755
++            )
++        )
++        #expect(SystemEdits.specialMode("-r-sr-xr-x root/wheel 105744 2015-10-13 06:57 ./bin/su")! == ("bin/su", 0o4555))
++        #expect(SystemEdits.specialMode("-rwxr-xr-x root/wheel 1 2015-10-13 06:57 ./bin/bash") == nil)
++        #expect(SystemEdits.specialMode("drwxrwsr-x root/authedusers 0 2006-10-28 12:00 ./private/var/local/") == nil)
++        #expect(SystemEdits.specialMode("-rwsr-xr-x root/wheel 9 2015-10-13 06:32 ./a b")! == ("a b", 0o4755))
+     }
+ 
+     /// Cydia's first launch takes its sources from metadata.plist (Version 1: none of its 1.1.30 defaults added), so

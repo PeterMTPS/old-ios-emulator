@@ -7,7 +7,8 @@ Upstream's front end, [Light Touch](https://github.com/samhenrigold/LightTouchMa
 This repo builds the same pieces on Linux under Windows instead.
 
 **Status:** an iPhone 3GS on iOS 3.1.3 (`n88ap-7E18`) prepares from the stock IPSW and boots to the
-lock screen and the Home screen in a window, with touch (the mouse) and the Home button working.
+lock screen and the Home screen in a window, with touch (the mouse), the hardware buttons, sound,
+songs added to the iPod app, and (optionally) Cydia with its old repositories.
 
 ## What the emulator can run
 
@@ -38,7 +39,10 @@ Run each from this folder (`wsl -d Ubuntu -- bash scripts/...`).
 4. Install Swift 6 with [swiftly](https://www.swift.org/install/linux/), then build FirmwareKit:
    `scripts/04-build-firmwarekit.sh` (tested with Swift 6.4.3, LightTouchMac `b735960`; ~9 min)
 5. Prepare the device: `scripts/05-prepare-device.sh n88ap-7E18` (~4 min; the first run also downloads
-   Light Touch's release, 395 MB, for its prebuilt guest tools)
+   Light Touch's release, 395 MB, for its prebuilt guest tools).
+   With `JAILBREAK=1` in front, the device also gets Cydia, as the jailbreaks of the time left it
+   (saurik's bootstrap, Substrate and Cydia HTTPatch from Legacy-iOS-Kit, about 8 MB, downloaded once).
+   An existing device is moved to `~/devices/backups` first.
 6. Run it: `scripts/06-run.sh n88ap-7E18`
 
 ### Using the device
@@ -56,6 +60,18 @@ Run each from this folder (`wsl -d Ubuntu -- bash scripts/...`).
   `python3 tools/press-button.py home` does the same.
   The lock screen turns the digitizer off after a few idle seconds: press Home before dragging.
 - `python3 tools/screenshot.py shot.png` saves the screen; `python3 tools/swipe.py X1 Y1 X2 Y2` drags.
+- Sound plays on Windows through WSLg's PulseAudio server (`AUDIO=none` mutes).
+- `python3 tools/agent.py ...` talks to the guest agent that the device build installs (qemu-ios's
+  `it_agent`, over QMP): `ping`, `spawn /path/to/program args`, `put`, `get`, `launch <bundle id>`,
+  `halt --quit` (a clean shutdown; prefer it to closing the window).
+- **Music**: `python3 tools/import-song.py song.mp3 --title ... --artist ... --album ...` adds an MP3 to the
+  iPod app, through iOS's own MusicLibrary (qemu-ios's `itmedia`, as Light Touch's Import Media does).
+  It needs the command-line tools Cydia's bootstrap brings (prepare with `JAILBREAK=1`).
+- **Web**: the image's proxy settings send Safari and Cydia through `10.0.2.100:3128`; `scripts/06-run.sh` serves
+  that address with `tools/web-proxy.py`, which fetches sites that now require https on the guest's behalf
+  (iOS 3 only speaks TLS 1.0). Local addresses (the PC, your network) stay unreachable from the device.
+- **Cydia** (with `JAILBREAK=1`): BigBoss, ModMyi and ZodTTD (SaurikIT's archives of the last two) still serve
+  the free homebrew of the time. Games drawn with OpenGL ES need the ANGLE renderer, which is not built here.
 - The device's changes live in `~/devices/<id>.overlay`; delete that folder to erase it.
   The serial console is `~/devices/<id>.overlay/serial.log`.
 
@@ -72,6 +88,10 @@ Run each from this folder (`wsl -d Ubuntu -- bash scripts/...`).
 - **FirmwareKit patch** (`patches/LightTouchMac/0001-…`): on Linux, `MountedVolume.item` followed symlinks,
   so the dangling `/private/var/db/timezone/localtime` link looked missing ("copy: no db/timezone/localtime")
   and every mode in the `/private/var` seed was flattened. It now uses `lstat`, as macOS does.
+- **FirmwareKit patch** (`patches/LightTouchMac/0002-…`): the jailbreak reads the bootstrap's set-user-ID files from
+  `tar -tv`, whose GNU layout it did not parse, so `cydo` lost its setuid bit and Cydia could neither import its
+  sources nor install anything. And the HFS+ writer gave a new volume's root folder the host user's IDs
+  (uid 1000 on `/private/var`); on Linux it is now root:wheel, as on iOS.
 - **QEMU needs a crypto library** (`--enable-nettle`): the CDMA AES model uses QEMU's crypto API. Without one,
   AES-256 fails and iOS panics at root mount with "CDMA M2M error interrupt".
 - **Volumes**: off macOS, `--hfs writer` (FirmwareKit's own HFS+ writer instead of `hdiutil`/`diskutil`).
