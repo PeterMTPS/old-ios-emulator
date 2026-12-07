@@ -1,4 +1,4 @@
-# Firmware e imagens da Apple: nunca versionar
+# Apple firmware and images: never commit
 firmware/
 *.ipsw
 *.bin
@@ -9,6 +9,6 @@ nand*/
 nor*
 *.tar.gz
 
-# Código e build do QEMU (ficam no WSL, fora do repositório)
+# QEMU source and build output (kept inside WSL, outside the repo)
 qemu-ios/
 build/

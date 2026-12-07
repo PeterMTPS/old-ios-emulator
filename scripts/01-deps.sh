@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Instala as dependências para compilar o qemu-ios no Ubuntu (WSL).
+# Installs the packages needed to build qemu-ios on Ubuntu (WSL).
 set -euo pipefail
 
 sudo apt-get update

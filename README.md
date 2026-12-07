@@ -1,29 +1,29 @@
-# iOS antigo no Windows (iPod touch 2G / iOS 3.1.3)
+# Old iOS on Windows (iPod touch 2G / iOS 3.1.3)
 
-Scripts e anotações para compilar e rodar o emulador
-[samhenrigold/qemu-ios](https://github.com/samhenrigold/qemu-ios) no Windows, via WSL (Ubuntu).
-O fork emula um iPod touch de 2ª geração com iOS 3.1.3, a mesma época e interface do iPhone 3G/3GS.
+Scripts and notes for building and running the
+[samhenrigold/qemu-ios](https://github.com/samhenrigold/qemu-ios) emulator on Windows through WSL (Ubuntu).
+The fork emulates a 2nd-generation iPod touch running iOS 3.1.3, the same era and UI as the iPhone 3G/3GS.
 
-O projeto original só distribui versão pronta para macOS. Aqui a ideia é compilar no Linux do Windows.
+Upstream only ships a prebuilt macOS app. This repo builds it on Linux under Windows instead.
 
-## Requisitos
+## Requirements
 
-- Windows 10/11 com WSL 2 e Ubuntu (`wsl --install`)
-- Uns 10 GB livres
+- Windows 10/11 with WSL 2 and Ubuntu (`wsl --install`)
+- About 10 GB of free disk space
 
-## Passos
+## Steps
 
-1. Dependências: `wsl -d Ubuntu -- bash scripts/01-deps.sh`
-2. Compilar o emulador: *(em andamento)*
-3. Firmware: *(em andamento)*
-4. Rodar: *(em andamento)*
+1. Dependencies: `wsl -d Ubuntu -- bash scripts/01-deps.sh`
+2. Build the emulator: *(work in progress)*
+3. Firmware: *(work in progress)*
+4. Run: *(work in progress)*
 
 ## Firmware
 
-Este repositório **não contém nenhum arquivo da Apple** (IPSW, bootrom, NOR, NAND).
-Eles ficam na pasta `firmware/`, que o `.gitignore` exclui.
+This repository **contains no Apple files** (IPSW, bootrom, NOR, NAND).
+They live in `firmware/`, which `.gitignore` excludes.
 
-## Créditos
+## Credits
 
-- [devos50/qemu-ios](https://github.com/devos50/qemu-ios): projeto original
-- [samhenrigold/qemu-ios](https://github.com/samhenrigold/qemu-ios): fork com iOS 3.1.3
+- [devos50/qemu-ios](https://github.com/devos50/qemu-ios): the original project
+- [samhenrigold/qemu-ios](https://github.com/samhenrigold/qemu-ios): the iOS 3.1.3 fork
