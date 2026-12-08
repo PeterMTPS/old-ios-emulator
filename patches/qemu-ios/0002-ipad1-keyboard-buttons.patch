@@ -1,0 +1,42 @@
+diff --git a/hw/arm/ipad1.c b/hw/arm/ipad1.c
+index 728db42..715a91f 100644
+--- a/hw/arm/ipad1.c
++++ b/hw/arm/ipad1.c
+@@ -1115,6 +1115,10 @@ static Notifier ipad1_powerdown_notifier = { .notify = ipad1_powerdown_req };
+  * Same host chords as the iPod machine: Cmd+L hold/power, Cmd+Shift+H
+  * home/menu, Cmd+- volume down, Cmd+= volume up. A key that pressed a
+  * button always releases it, even if Cmd went up first.
++ * Without Cmd, the plain keys of the iPhone 3GS's window too (s5l8920):
++ * H or Home home, P or End power, = and - the volume. Cmd is the Windows key
++ * on a PC, whose chords Windows keeps (Win+L locks it); the plain keys are
++ * free while no usb-kbd owns the keyboard. Auto-repeat's extra downs drop.
+  */
+ static void ipad1_kbd_event(DeviceState *dev, QemuConsole *src, InputEvent *evt)
+ {
+@@ -1138,6 +1142,9 @@ static void ipad1_kbd_event(DeviceState *dev, QemuConsole *src, InputEvent *evt)
+     if (q < 0 || q >= Q_KEY_CODE__MAX) {
+         return;
+     }
++    if (down && s->kbd_btn_held[q]) {
++        return;
++    }
+     if (!down && s->kbd_btn_held[q]) {
+         pin = s->kbd_btn_held[q] - 1;
+     } else if (down && s->kbd_cmd) {
+@@ -1148,6 +1155,16 @@ static void ipad1_kbd_event(DeviceState *dev, QemuConsole *src, InputEvent *evt)
+         case Q_KEY_CODE_EQUAL: pin = S5L8930_GPIO_BTN_VOLUP; break;
+         default: break;
+         }
++    } else if (down) {
++        switch (q) {
++        case Q_KEY_CODE_H:
++        case Q_KEY_CODE_HOME:  pin = S5L8930_GPIO_BTN_MENU; break;
++        case Q_KEY_CODE_P:
++        case Q_KEY_CODE_END:   pin = S5L8930_GPIO_BTN_HOLD; break;
++        case Q_KEY_CODE_MINUS: pin = S5L8930_GPIO_BTN_VOLDOWN; break;
++        case Q_KEY_CODE_EQUAL: pin = S5L8930_GPIO_BTN_VOLUP; break;
++        default: break;
++        }
+     }
+     if (pin < 0) {
+         return;

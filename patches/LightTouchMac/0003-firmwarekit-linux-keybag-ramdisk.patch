@@ -1,0 +1,123 @@
+diff --git a/Packages/FirmwareKit/Sources/FirmwareKit/HFSPlus/HFSPlus.swift b/Packages/FirmwareKit/Sources/FirmwareKit/HFSPlus/HFSPlus.swift
+index c8c234a..ff9cf5f 100644
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/HFSPlus/HFSPlus.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/HFSPlus/HFSPlus.swift
+@@ -624,6 +624,49 @@ public final class HFSPlusVolume {
+         catalogCache = nil
+     }
+ 
++    /// Replaces the content of the file at `path` with `bytes`, in the blocks the file already has: its data
++    /// fork's, or an HFS-compressed file's resource fork's, which then become its data fork (the resource fork
++    /// empties and UF_COMPRESSED clears; the kernel ignores the left-over decmpfs attribute without that flag).
++    /// Only the record's forks and owner flags change, never its key, so this edits a case-insensitive volume (a
++    /// restore ramdisk), whose catalog HFSPlusWriter does not write, without a mount. Blocks past the new content
++    /// stay the file's, the slack of its last block zeroed. Throws before writing when `bytes` does not fit.
++    public func replaceContents(at path: String, with bytes: [UInt8]) throws {
++        guard writable else { throw FirmwareError(.internal, "\(url.lastPathComponent) is open read-only") }
++        let found = try record(at: path)
++        let r = try found.isHardLink ? inode(found) : found
++        guard r.kind == .file, !r.isSymlink else {
++            throw FirmwareError(.unsupported, "\(url.lastPathComponent): \(path) is not a regular file")
++        }
++        let compressed = r.ownerFlags & Self.compressed != 0
++        guard let from = compressed ? r.resource : r.data else {
++            throw FirmwareError(.unsupported, "\(url.lastPathComponent): \(path) has no fork")
++        }
++        // overflow extents are keyed by fork type: moving a resource fork's would take extents-file edits
++        guard from.extents.reduce(0, { $0 + Int($1.count) }) == Int(from.totalBlocks) else {
++            throw FirmwareError(.unsupported, "\(url.lastPathComponent): \(path) has overflow extents")
++        }
++        let room = Int(from.totalBlocks) * blockSize
++        guard bytes.count <= room else {
++            throw FirmwareError(
++                .unsupported,
++                "\(url.lastPathComponent): \(bytes.count) bytes do not fit in the \(room) of \(path)"
++            )
++        }
++        let end = (bytes.count + blockSize - 1) / blockSize * blockSize
++        try write(from, fileID: r.cnid, offset: 0, bytes: bytes + [UInt8](repeating: 0, count: end - bytes.count))
++        let t = try btree(catalogFork, fileID: Self.catalogID)
++        let body = r.node * t.nodeSize + r.bodyOffset
++        // HFSPlusCatalogFile: dataFork at 88, resourceFork at 168 (HFSPlusForkData, logicalSize first)
++        var fork = try read(catalogFork, fileID: Self.catalogID, offset: body + (compressed ? 168 : 88), count: 80)
++        for i in 0..<8 { fork[i] = UInt8(truncatingIfNeeded: UInt64(bytes.count) >> (56 - 8 * i)) }
++        try write(catalogFork, fileID: Self.catalogID, offset: body + 88, bytes: fork)
++        if compressed {
++            try write(catalogFork, fileID: Self.catalogID, offset: body + 168, bytes: [UInt8](repeating: 0, count: 80))
++            try write(catalogFork, fileID: Self.catalogID, offset: body + 41, bytes: [r.ownerFlags & ~Self.compressed])
++        }
++        catalogCache = nil
++    }
++
+     // MARK: - Determinism (what a mount leaves behind: dates, a fresh volume's identifier, the journal)
+ 
+     /// The newest create/modify/attribute/access date in the catalog: on a pristine IPSW volume, its newest file.
+diff --git a/Packages/FirmwareKit/Sources/FirmwareKit/Recipe/Preparer.swift b/Packages/FirmwareKit/Sources/FirmwareKit/Recipe/Preparer.swift
+index 7bbe0e4..17afbe7 100644
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/Recipe/Preparer.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/Recipe/Preparer.swift
+@@ -350,20 +350,30 @@ public enum Preparer {
+         let fm = FileManager.default
+         let rd = work.appendingPathComponent("keybag-ramdisk.dmg")
+         try fm.copyItem(at: src, to: rd)
+-        // Through the kernel whatever the backend: every restore ramdisk is case-insensitive HFS+, which
+-        // HFSPlusWriter does not write.
+-        try await VolumeMount.grow(
+-            rd,
+-            toBytes: (VolumeMount.size(rd) + (1 << 20) + 4095) / 4096 * 4096,
+-            volumes: .kernel
+-        )
+-        let it = try Data(contentsOf: helper)
+-        try await VolumeMount.withVolume(rd, at: work.appendingPathComponent("mnt-keybag"), backend: .kernel) { v in
+-            try v.put(it, at: keybagHelper, mode: 0o755)
+-        }
+-        try? fm.removeItem(at: work.appendingPathComponent("mnt-keybag"))
+-        _ = try HFSPlusVolume(rd, writable: true).setOwner([keybagHelper], uid: 0, gid: 0)
+-        return rd
++        #if os(Linux)
++            // No diskutil to grow the volume, no HFS+ in every kernel (WSL's), and HFSPlusWriter does not add to a
++            // case-insensitive catalog: the helper takes the blocks of the ramdisk's own restored_external, whose
++            // record keeps its key (Recipe.keybagRamdisk picks the Restore ramdisk, which has one, on Linux).
++            let v = try HFSPlusVolume(rd, writable: true)
++            try v.replaceContents(at: keybagHelper, with: [UInt8](try Data(contentsOf: helper)))
++            _ = try v.setOwner([keybagHelper], uid: 0, gid: 0, mode: 0o755)
++            return rd
++        #else
++            // Through the kernel whatever the backend: every restore ramdisk is case-insensitive HFS+, which
++            // HFSPlusWriter does not write.
++            try await VolumeMount.grow(
++                rd,
++                toBytes: (VolumeMount.size(rd) + (1 << 20) + 4095) / 4096 * 4096,
++                volumes: .kernel
++            )
++            let it = try Data(contentsOf: helper)
++            try await VolumeMount.withVolume(rd, at: work.appendingPathComponent("mnt-keybag"), backend: .kernel) { v in
++                try v.put(it, at: keybagHelper, mode: 0o755)
++            }
++            try? fm.removeItem(at: work.appendingPathComponent("mnt-keybag"))
++            _ = try HFSPlusVolume(rd, writable: true).setOwner([keybagHelper], uid: 0, gid: 0)
++            return rd
++        #endif
+     }
+ 
+     // MARK: - Cancel
+diff --git a/Packages/FirmwareKit/Sources/FirmwareKit/Recipe/Recipe.swift b/Packages/FirmwareKit/Sources/FirmwareKit/Recipe/Recipe.swift
+index 66aee7b..4b30908 100644
+--- a/Packages/FirmwareKit/Sources/FirmwareKit/Recipe/Recipe.swift
++++ b/Packages/FirmwareKit/Sources/FirmwareKit/Recipe/Recipe.swift
+@@ -307,8 +307,14 @@ public enum Recipe {
+         // A restore-only build ships just the Restore ramdisk; a build whose Update ramdisk has no public key (the 5.0
+         // betas, 9A334) boots its keyed Restore ramdisk: it runs the same restored_external.
+         let comp = try BuildComponents.load(c.ipsw, board: c.e.board)
++        var order = [comp["UpdateRamDisk"], comp["RestoreRamDisk"]].compactMap({ $0 })
++        #if os(Linux)
++            // Linux puts the helper in the blocks of the ramdisk's own restored_external (Preparer.ramdiskWithHelper),
++            // which only the Restore ramdisk has (the Update ramdisk's daemon is restored_update).
++            order.reverse()
++        #endif
+         guard
+-            let update = [comp["UpdateRamDisk"], comp["RestoreRamDisk"]].compactMap({ $0 }).first(where: {
++            let update = order.first(where: {
+                 (try? c.e.key(forPath: $0)) != nil
+             })
+                 ?? comp["UpdateRamDisk"] ?? comp["RestoreRamDisk"]

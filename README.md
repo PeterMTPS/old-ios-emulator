@@ -9,6 +9,8 @@ This repo builds the same pieces on Linux under Windows instead.
 **Status:** an iPhone 3GS on iOS 3.1.3 (`n88ap-7E18`) prepares from the stock IPSW and boots to the
 lock screen and the Home screen in a window, with touch (the mouse), the hardware buttons, sound,
 songs added to the iPod app, and (optionally) Cydia with its old repositories.
+An iPhone 4 on iOS 4.2.1 (`n90ap-8C148`) prepares and boots to its Retina lock and Home screens, with
+touch, the buttons and Wi-Fi.
 
 ## What the emulator can run
 
@@ -20,7 +22,8 @@ songs added to the iPod app, and (optionally) Cydia with its old repositories.
 
 The iPhone 3GS and iPhone 4 boards boot through *kboot*: a device is prepared straight from Apple's
 stock IPSW by FirmwareKit (`firmwarekit create`, in LightTouchMac's `Packages/FirmwareKit`).
-No boot ROM dump is needed for them. Only `n88ap-7E18` has been tried on Linux so far.
+No boot ROM dump is needed for them. Tried on Linux so far: `n88ap-7E18` (iPhone 3GS, iOS 3.1.3) and
+`n90ap-8C148` (iPhone 4, iOS 4.2.1, the build qemu-ios tests the iPhone 4 on most).
 
 ## Requirements
 
@@ -35,7 +38,8 @@ Run each from this folder (`wsl -d Ubuntu -- bash scripts/...`).
 2. Build the emulator: `scripts/02-build-qemu.sh`
    (tested with qemu-ios `5cf9781`; pin it with `QEMU_IOS_REV=<commit>`)
 3. Download an IPSW, checked against the catalog's SHA-1:
-   `scripts/03-download-ipsw.sh n88ap-7E18` (iPhone 3GS, iOS 3.1.3, 305 MB)
+   `scripts/03-download-ipsw.sh n88ap-7E18` (iPhone 3GS, iOS 3.1.3, 305 MB) or
+   `scripts/03-download-ipsw.sh n90ap-8C148` (iPhone 4, iOS 4.2.1, 655 MB)
 4. Install Swift 6 with [swiftly](https://www.swift.org/install/linux/), then build FirmwareKit:
    `scripts/04-build-firmwarekit.sh` (tested with Swift 6.4.3, LightTouchMac `b735960`; ~9 min)
 5. Prepare the device: `scripts/05-prepare-device.sh n88ap-7E18` (~4 min; the first run also downloads
@@ -43,7 +47,7 @@ Run each from this folder (`wsl -d Ubuntu -- bash scripts/...`).
    With `JAILBREAK=1` in front, the device also gets Cydia, as the jailbreaks of the time left it
    (saurik's bootstrap, Substrate and Cydia HTTPatch from Legacy-iOS-Kit, about 8 MB, downloaded once).
    An existing device is moved to `~/devices/backups` first.
-6. Run it: `scripts/06-run.sh n88ap-7E18`
+6. Run it: `scripts/06-run.sh n88ap-7E18` (or `n90ap-8C148`, and so on for steps 5 and 6)
 
 ### Using the device
 
@@ -56,8 +60,11 @@ Run each from this folder (`wsl -d Ubuntu -- bash scripts/...`).
   | `P` or `End` | Power (hold it for "slide to power off") |
   | `=` / `-` | Volume up / down |
 
-  (`patches/qemu-ios/0001`; the iPhone 3GS and iPod touch 3G machines.) From another terminal,
+  (`patches/qemu-ios/0001` for the iPhone 3GS and iPod touch 3G machines, `0002` for the iPhone 4 and the
+  other A4 boards, whose own keys were Mac chords with Cmd: the Windows key on a PC.) From another terminal,
   `python3 tools/press-button.py home` does the same.
+- The `tools/*.py` helpers talk to the iPhone 3GS (`n88ap-7E18`) unless given `--device`, e.g.
+  `python3 tools/press-button.py home --device n90ap-8C148`.
   The lock screen turns the digitizer off after a few idle seconds: press Home before dragging.
 - `python3 tools/screenshot.py shot.png` saves the screen; `python3 tools/swipe.py X1 Y1 X2 Y2` drags.
 - Sound plays on Windows through WSLg's PulseAudio server (`AUDIO=none` mutes).
@@ -92,6 +99,12 @@ Run each from this folder (`wsl -d Ubuntu -- bash scripts/...`).
   `tar -tv`, whose GNU layout it did not parse, so `cydo` lost its setuid bit and Cydia could neither import its
   sources nor install anything. And the HFS+ writer gave a new volume's root folder the host user's IDs
   (uid 1000 on `/private/var`); on Linux it is now root:wheel, as on iOS.
+- **FirmwareKit patch** (`patches/LightTouchMac/0003-…`): iOS 4 and later get a data-protection keybag from one
+  boot of a restore ramdisk whose `restored_external` is FirmwareKit's `it_keybag`. On macOS the ramdisk is
+  grown and the helper added through a mount (`diskutil`); Linux has no `diskutil`, WSL's kernel no HFS+, and
+  the ramdisk is case-insensitive HFS+, which FirmwareKit's HFS+ writer does not write. On Linux the helper now
+  takes the blocks of the Restore ramdisk's own (compressed) `restored_external` in place: those blocks become
+  its data fork and the compression flag clears, so the catalog keeps every key.
 - **QEMU needs a crypto library** (`--enable-nettle`): the CDMA AES model uses QEMU's crypto API. Without one,
   AES-256 fails and iOS panics at root mount with "CDMA M2M error interrupt".
 - **Volumes**: off macOS, `--hfs writer` (FirmwareKit's own HFS+ writer instead of `hdiutil`/`diskutil`).
