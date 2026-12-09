@@ -1,5 +1,32 @@
+diff --git a/hw/arm/ipod_touch_scaler.c b/hw/arm/ipod_touch_scaler.c
+index 1d84a6d..22f05b6 100644
+--- a/hw/arm/ipod_touch_scaler.c
++++ b/hw/arm/ipod_touch_scaler.c
+@@ -395,6 +395,14 @@ static uint64_t scaler_read(void *opaque, hwaddr off, unsigned size)
+     return s->regs[off / 4];
+ }
+ 
++/*
++ * Transfers done since boot. Zoom's writes the scanned-out buffer and no swap comes, and the A4 display
++ * (s5l8930_display.c) relatches a quiet panel only after a transfer when no host GL renders: CA's software renderer
++ * swaps everything else it draws.
++ */
++extern uint32_t ipod_scaler_transfers;
++uint32_t ipod_scaler_transfers;
++
+ /*
+  * A transfer ends some time after its start, as the block's does: 1 ns a destination pixel (0.6 ms for 640x960), at
+  * least 20 us. The pixels are written at the start; the busy bit (+0x4 bit 0) stays set and the done interrupt waits
+@@ -437,6 +445,7 @@ static void scaler_write(void *opaque, hwaddr off, uint64_t value, unsigned size
+                                   s->regs[16], converted);
+         if (!converted) error_report("scaler: unsupported or invalid transfer %08x -> %08x geometry %08x -> %08x",
+             s->regs[4], s->regs[12], s->regs[9], s->regs[16]);
++        ipod_scaler_transfers += converted;
+         timer_mod(s->done, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + MAX(20000, pixels));
+     }
+     scaler_irq(s);
 diff --git a/hw/arm/s5l8930_display.c b/hw/arm/s5l8930_display.c
-index 6601ab9..02c6129 100644
+index 6601ab9..5bccba7 100644
 --- a/hw/arm/s5l8930_display.c
 +++ b/hw/arm/s5l8930_display.c
 @@ -84,6 +84,9 @@ typedef struct {
@@ -12,7 +39,15 @@ index 6601ab9..02c6129 100644
      uint32_t panel;          /* pipe0: w << 16 | h of a panel= override (issue #21), 0 = none */
      uint32_t native;         /* pipe0: w << 16 | h of the board's panel, the geometry iBoot programs */
      bool h5p;               /* configured register generation, not guest runtime state */
-@@ -242,6 +245,8 @@ static uint64_t pipe_read(void *opaque, hwaddr addr, unsigned size)
+@@ -167,6 +170,7 @@ struct S5L8930DisplayState {
+     DisplaySurface *shown_surface;
+     int shown;               /* 0 nothing known, 1 the latched front at shown_gen, 2 dark */
+     unsigned quiet_vbls;     /* VBLs since the last swap */
++    uint32_t scaler_seen;    /* ipod_scaler_transfers at the last quiet relatch */
+     uint32_t swaps;          /* swaps latched since reset: frames the panel showed ("swaps") */
+     FrameTimeline ftl;       /* per-vsync latched-frame ring in guest-virtual time */
+     uint32_t stop_after;     /* "stop-after-vsyncs": pause the VM after this many more vsyncs (0 = off) */
+@@ -242,6 +246,8 @@ static uint64_t pipe_read(void *opaque, hwaddr addr, unsigned size)
  
  static void pipe_fifo_write_word(DisplayPipe *p, uint32_t val);
  
@@ -21,7 +56,7 @@ index 6601ab9..02c6129 100644
  static void pipe_fifo_write(DisplayPipe *p, uint32_t val)
  {
      /*
-@@ -253,9 +258,15 @@ static void pipe_fifo_write(DisplayPipe *p, uint32_t val)
+@@ -253,9 +259,15 @@ static void pipe_fifo_write(DisplayPipe *p, uint32_t val)
      if ((val & 0x80000000) && p->pkt_left == 0) {
          p->swap_id = val & 0xffff;
          p->swap_pending = true;
@@ -37,7 +72,7 @@ index 6601ab9..02c6129 100644
  }
  
  static void pipe_fifo_write_word(DisplayPipe *p, uint32_t val)
-@@ -303,6 +314,25 @@ static const MemoryRegionOps pipe_ops = {
+@@ -303,6 +315,46 @@ static const MemoryRegionOps pipe_ops = {
  static void front_latch(S5L8930DisplayState *s);
  static void clcd_update_irq(S5L8930DisplayState *s);
  
@@ -60,22 +95,45 @@ index 6601ab9..02c6129 100644
 +    }
 +}
 +
++extern uint32_t ipod_scaler_transfers;      /* ipod_touch_scaler.c */
++
++/*
++ * Whether a quiet panel relatches this VBL. The relatch is for Zoom, whose scaler writes the scanned-out buffer and
++ * no swap comes. With no host GL context, the scanned-out page is also where CA's software renderer draws, in place,
++ * swapping when done: relatching every VBL showed the first frame after each pause half drawn (a drag that stopped
++ * and went on, on n90ap-8C148: icons missing, a dark blob where a shadow was drawn before its icon). There a quiet
++ * panel relatches only after a scaler transfer.
++ */
++static bool quiet_relatch(S5L8930DisplayState *s)
++{
++    if (gles_host_context_count() != 0) {
++        return true;
++    }
++    if (ipod_scaler_transfers == s->scaler_seen) {
++        return false;
++    }
++    s->scaler_seen = ipod_scaler_transfers;
++    return true;
++}
++
  /*
   * The frame end on one pipe: its queued swap completes (swap ID to 0x1048) and
   * VBL + swap-done latch in its status. Both pipes are the same DisplayPipe IP.
-@@ -421,7 +451,10 @@ static void vbl_tick(void *opaque)
+@@ -421,8 +473,11 @@ static void vbl_tick(void *opaque)
          s->pipe[0].swap_pending = false;
          s->quiet_vbls = 0;
          s->swaps++;
 -        front_latch(s);
+-    } else if (++s->quiet_vbls >= QUIET_RELATCH_VBLS) {
 +        if (!s->pipe[0].latched) {      /* not already latched as its last word arrived (pipe0_swap_written) */
 +            front_latch(s);
 +        }
 +        s->pipe[0].latched = false;
-     } else if (++s->quiet_vbls >= QUIET_RELATCH_VBLS) {
++    } else if (++s->quiet_vbls >= QUIET_RELATCH_VBLS && quiet_relatch(s)) {
          /*
           * No swap for a quarter second, yet the buffer can still change:
-@@ -1145,6 +1178,8 @@ static void s5l8930_display_reset(DeviceState *dev)
+          * with Accessibility > Zoom on, CA stops swapping and the scaler
+@@ -1145,6 +1200,8 @@ static void s5l8930_display_reset(DeviceState *dev)
          memset(s->pipe[i].regs, 0, sizeof(s->pipe[i].regs));
          s->pipe[i].pkt_left = s->pipe[i].pkt_off = s->pipe[i].swap_id = 0;
          s->pipe[i].swap_pending = false;
@@ -84,7 +142,7 @@ index 6601ab9..02c6129 100644
      }
      memset(s->clcd, 0, sizeof(s->clcd));
      memset(s->lut, 0, sizeof(s->lut));
-@@ -1246,6 +1281,7 @@ static void s5l8930_display_init(Object *obj)
+@@ -1246,6 +1303,7 @@ static void s5l8930_display_init(Object *obj)
  
      /* Order matches the header: pipe0, CLCD, DART2, RGBOUT (= AppleRGBOUT's
       * own DisplayPipe, reg index 0), TVOUT, RGBOUT2 (its control block). */

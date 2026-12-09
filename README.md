@@ -115,7 +115,10 @@ Run each from this folder (`wsl -d Ubuntu -- bash scripts/...`).
   panel's next VBL. The display model latched each frame at that VBL, so most frames of an animation were caught
   half drawn, for example a Home screen page turn with the wallpaper whole and the icons in a band or missing. The
   swap header carries its word count, so with no host GL context the model now latches when the swap's last word
-  arrives, while the frame is whole. With a GL context (macOS), it latches at the VBL as before.
+  arrives, while the frame is whole. With a GL context (macOS), it latches at the VBL as before. The model also
+  re-read the live buffer every VBL once no swap had come for a quarter second (for Accessibility Zoom, whose scaler
+  writes the screen without a swap), so a drag that paused and went on showed its next frame half drawn. With no GL
+  context, that re-read now waits for a scaler transfer.
 - **QEMU needs a crypto library** (`--enable-nettle`): the CDMA AES model uses QEMU's crypto API. Without one,
   AES-256 fails and iOS panics at root mount with "CDMA M2M error interrupt".
 - **Volumes**: off macOS, `--hfs writer` (FirmwareKit's own HFS+ writer instead of `hdiutil`/`diskutil`).
