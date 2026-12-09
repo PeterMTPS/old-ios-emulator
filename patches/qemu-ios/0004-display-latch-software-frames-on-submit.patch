@@ -1,0 +1,94 @@
+diff --git a/hw/arm/s5l8930_display.c b/hw/arm/s5l8930_display.c
+index 6601ab9..02c6129 100644
+--- a/hw/arm/s5l8930_display.c
++++ b/hw/arm/s5l8930_display.c
+@@ -84,6 +84,9 @@ typedef struct {
+     uint32_t pkt_off;
+     uint32_t swap_id;
+     bool swap_pending;       /* a swap arrived since the last VBL */
++    uint32_t txn_left;       /* words still to come of the swap's transaction (header bit 29), 0 when unknown */
++    bool latched;            /* the pending swap's frame was latched as its last word arrived */
++    struct S5L8930DisplayState *owner;   /* pipe0's display (latches on a written swap); NULL for RGBOUT */
+     uint32_t panel;          /* pipe0: w << 16 | h of a panel= override (issue #21), 0 = none */
+     uint32_t native;         /* pipe0: w << 16 | h of the board's panel, the geometry iBoot programs */
+     bool h5p;               /* configured register generation, not guest runtime state */
+@@ -242,6 +245,8 @@ static uint64_t pipe_read(void *opaque, hwaddr addr, unsigned size)
+ 
+ static void pipe_fifo_write_word(DisplayPipe *p, uint32_t val);
+ 
++static void pipe0_swap_written(S5L8930DisplayState *s);
++
+ static void pipe_fifo_write(DisplayPipe *p, uint32_t val)
+ {
+     /*
+@@ -253,9 +258,15 @@ static void pipe_fifo_write(DisplayPipe *p, uint32_t val)
+     if ((val & 0x80000000) && p->pkt_left == 0) {
+         p->swap_id = val & 0xffff;
+         p->swap_pending = true;
++        p->latched = false;
++        /* 4.2.1 sets bit 29 too: a03c0af9 is swap 0xaf9 in 60 words, its last packet the layer enables (0x1038). */
++        p->txn_left = (val & 0x20000000) ? (val >> 16) & 0x3ff : 0;
+         return;
+     }
+     pipe_fifo_write_word(p, val);
++    if (p->txn_left && --p->txn_left == 0 && p->owner) {
++        pipe0_swap_written(p->owner);
++    }
+ }
+ 
+ static void pipe_fifo_write_word(DisplayPipe *p, uint32_t val)
+@@ -303,6 +314,25 @@ static const MemoryRegionOps pipe_ops = {
+ static void front_latch(S5L8930DisplayState *s);
+ static void clcd_update_irq(S5L8930DisplayState *s);
+ 
++int gles_host_context_count(void);
++
++/*
++ * Pipe0's swap fully written: the header's word count has arrived. With no host GL context, nothing writes a guest
++ * surface behind the CPU, so the layers hold the finished frame now. That is CoreAnimation's software renderer, the
++ * only one a build without a GL bridge has (Linux without ANGLE). It draws in place into the one page it swaps and
++ * starts the next frame before this swap's VBL, and an iPhone 4 frame takes it most of a VBL period. So the VBL latch
++ * caught most of an animation's frames half drawn: the wallpaper whole and the icons in a band, or none (n90ap-8C148,
++ * a Home screen page turn). With a GL context, the bridge may still be writing the surface, and the VBL latches it as
++ * before (tearcheck.py: 5.2% bad frames at the VBL against 8.9% at the last FIFO word).
++ */
++static void pipe0_swap_written(S5L8930DisplayState *s)
++{
++    if (gles_host_context_count() == 0) {
++        front_latch(s);
++        s->pipe[0].latched = true;
++    }
++}
++
+ /*
+  * The frame end on one pipe: its queued swap completes (swap ID to 0x1048) and
+  * VBL + swap-done latch in its status. Both pipes are the same DisplayPipe IP.
+@@ -421,7 +451,10 @@ static void vbl_tick(void *opaque)
+         s->pipe[0].swap_pending = false;
+         s->quiet_vbls = 0;
+         s->swaps++;
+-        front_latch(s);
++        if (!s->pipe[0].latched) {      /* not already latched as its last word arrived (pipe0_swap_written) */
++            front_latch(s);
++        }
++        s->pipe[0].latched = false;
+     } else if (++s->quiet_vbls >= QUIET_RELATCH_VBLS) {
+         /*
+          * No swap for a quarter second, yet the buffer can still change:
+@@ -1145,6 +1178,8 @@ static void s5l8930_display_reset(DeviceState *dev)
+         memset(s->pipe[i].regs, 0, sizeof(s->pipe[i].regs));
+         s->pipe[i].pkt_left = s->pipe[i].pkt_off = s->pipe[i].swap_id = 0;
+         s->pipe[i].swap_pending = false;
++        s->pipe[i].txn_left = 0;
++        s->pipe[i].latched = false;
+     }
+     memset(s->clcd, 0, sizeof(s->clcd));
+     memset(s->lut, 0, sizeof(s->lut));
+@@ -1246,6 +1281,7 @@ static void s5l8930_display_init(Object *obj)
+ 
+     /* Order matches the header: pipe0, CLCD, DART2, RGBOUT (= AppleRGBOUT's
+      * own DisplayPipe, reg index 0), TVOUT, RGBOUT2 (its control block). */
++    s->pipe[0].owner = s;
+     memory_region_init_io(&s->pipe_mr[0], obj, &pipe_ops, &s->pipe[0],
+                           "s5l8930.disp.pipe0", S5L8930_DISP_PIPE0_SIZE);
+     memory_region_init_io(&s->clcd_mr[0], obj, &clcd_ops, s,

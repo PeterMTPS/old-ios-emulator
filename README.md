@@ -110,6 +110,12 @@ Run each from this folder (`wsl -d Ubuntu -- bash scripts/...`).
   RGB to packed 4:2:2 ('yuvs') for the JPEG block. The scaler model had no such path ("scaler: unsupported or invalid
   transfer 00000006 -> 00000001"), so the picture kept its zeros, which decode as solid green: every reopened app
   zoomed in through a green screen. It now converts with the matrix the guest programs.
+- **qemu-ios patch** (`patches/qemu-ios/0004-…`): without a GL renderer (ANGLE is not built here), iOS 4's
+  CoreAnimation draws in software, in place, into the one buffer it swaps, and starts the next frame before the
+  panel's next VBL. The display model latched each frame at that VBL, so most frames of an animation were caught
+  half drawn, for example a Home screen page turn with the wallpaper whole and the icons in a band or missing. The
+  swap header carries its word count, so with no host GL context the model now latches when the swap's last word
+  arrives, while the frame is whole. With a GL context (macOS), it latches at the VBL as before.
 - **QEMU needs a crypto library** (`--enable-nettle`): the CDMA AES model uses QEMU's crypto API. Without one,
   AES-256 fails and iOS panics at root mount with "CDMA M2M error interrupt".
 - **Volumes**: off macOS, `--hfs writer` (FirmwareKit's own HFS+ writer instead of `hdiutil`/`diskutil`).
