@@ -48,6 +48,11 @@ Run each from this folder (`wsl -d Ubuntu -- bash scripts/...`).
    (saurik's bootstrap, Substrate and Cydia HTTPatch from Legacy-iOS-Kit, about 8 MB, downloaded once).
    An existing device is moved to `~/devices/backups` first.
 6. Run it: `scripts/06-run.sh n88ap-7E18` (or `n90ap-8C148`, and so on for steps 5 and 6)
+7. Optional, Desktop shortcuts: with the repo cloned in WSL at `~/old-ios-emulator`, run
+   `scripts/make-shortcuts.ps1` in Windows PowerShell
+   (`powershell -ExecutionPolicy Bypass -File make-shortcuts.ps1` from the folder it is in). It adds
+   "iPhone 3GS (iOS 3.1.3)" and "iPhone 4 (iOS 4.2.1)", which boot the device with step 6 in a minimized
+   console. A device already running is not started again.
 
 ### Using the device
 

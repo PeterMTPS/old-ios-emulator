@@ -23,6 +23,14 @@ QMP=${QMP_SOCKET:-/tmp/qemu-ios-$ID.qmp}
 
 [ -f "$BASE/device.lock.json" ] || { echo "no prepared device at $BASE: run scripts/05-prepare-device.sh $ID" >&2; exit 1; }
 mkdir -p "$OV/nand-overlay"
+# One QEMU per device: a second one would write the same overlay, and its start removes the first one's QMP socket.
+# A Desktop shortcut (scripts/make-shortcuts.ps1) double-clicked twice would do that. QEMU inherits the lock and holds
+# it until it exits.
+exec 9>"$OV/run.lock"
+if ! flock -n 9; then
+  echo "$ID is already running: its window is open (perhaps behind others)" >&2
+  exit 1
+fi
 [ -f "$OV/nor.bin" ] || { cp "$BASE/nor.bin" "$OV/nor.bin"; chmod u+w "$OV/nor.bin"; }
 
 # The -M machine: the board's QEMU machine plus the lock's identity and options (as Light Touch's
