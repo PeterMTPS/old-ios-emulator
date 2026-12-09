@@ -1,0 +1,81 @@
+diff --git a/hw/arm/ipod_touch_scaler.c b/hw/arm/ipod_touch_scaler.c
+index 015f79e..1d84a6d 100644
+--- a/hw/arm/ipod_touch_scaler.c
++++ b/hw/arm/ipod_touch_scaler.c
+@@ -189,6 +189,67 @@ static bool scaler_rgb(IPodScalerState *s)
+     return true;
+ }
+ 
++/*
++ * 32-bit RGB to packed 4:2:2 'yuvs' (Y0 Cb Y1 Cr), +0x30 format 1: how 4.x's SpringBoard turns an app's last frame
++ * into the picture the JPEG block encodes as its snapshot, the image an app reopens through. On the iPhone 4 with
++ * 4.2.1 that is 640x920 at 1:1, both strides 640 pixels (+0x1c, +0x3c), +0x38 the same as +0x34 (a packed surface
++ * has one plane). The matrix at +0x220 is the guest's: rows Y, Cb, Cr over R, G, B at 512 to one, full-range BT.601
++ * (153 301 58, -86 -169 255, 255 -214 -41); chroma is centered on 128 and a pair's is the mean of its two pixels.
++ * Refused, the destination kept the zeros the surface was made with, which decode as solid green, so every app
++ * reopened through a green screen.
++ * ponytail: nearest sampling, as the other paths, and no turn (+0x58), which no transfer of this kind asked for.
++ */
++static bool scaler_yuvs(IPodScalerState *s)
++{
++    uint32_t *r = s->regs;
++    unsigned sw = (r[0x24 / 4] >> 16) & 0x1fff, sh = r[0x24 / 4] & 0x1fff;
++    unsigned dw = (r[0x40 / 4] >> 16) & 0x1fff, dh = r[0x40 / 4] & 0x1fff;
++    unsigned ss = (r[0x1c / 4] & 0xffff) * 4, ds = (r[0x3c / 4] & 0xffff) * 2;
++    bool stiled = r[0x10 / 4] & 0x400, dtiled = r[0x30 / 4] & 0x400;
++
++    if ((r[0x10 / 4] & 7) != 6 || (r[0x30 / 4] & 7) != 1 || (r[0x58 / 4] & 3) || !sw || !sh || !dw || !dh ||
++        (dw & 1) || sw > 2048 || sh > 2048 || dw > 2048 || dh > 2048 || ss < sw * 4 || ds < dw * 2) {
++        return false;
++    }
++    uint32_t sx = sw == dw ? 0x10000 : r[0x50 / 4] ? r[0x50 / 4] : ((uint64_t)sw << 16) / dw;
++    uint32_t sy = sh == dh ? 0x10000 : r[0x54 / 4] ? r[0x54 / 4] : ((uint64_t)sh << 16) / dh;
++    int m[9];
++    for (unsigned i = 0; i < 9; i++) {
++        m[i] = ((r[0x220 / 4 + i] & 0xfff) ^ 0x800) - 0x800;
++    }
++    g_autofree uint8_t *line = g_malloc((size_t)sw * 4);
++    g_autofree uint8_t *row = g_malloc((size_t)dw * 2);
++    unsigned read = UINT_MAX;
++    for (unsigned y = 0; y < dh; y++) {
++        unsigned v = MIN(((uint64_t)y * sy) >> 16, sh - 1);
++
++        if (v != read && !scaler_read_bus(s, scaler_row(r[0x14 / 4], v, ss, ROUND_UP(sw * 4, 256), stiled),
++                                          line, sw * 4)) {
++            return false;
++        }
++        read = v;
++        for (unsigned x = 0; x < dw; x += 2) {
++            int luma[2], cb = 0, cr = 0;
++
++            for (unsigned k = 0; k < 2; k++) {      /* a source pixel is B, G, R, A in memory */
++                const uint8_t *p = line + (size_t)MIN(((uint64_t)(x + k) * sx) >> 16, sw - 1) * 4;
++
++                luma[k] = m[0] * p[2] + m[1] * p[1] + m[2] * p[0];
++                cb += m[3] * p[2] + m[4] * p[1] + m[5] * p[0];
++                cr += m[6] * p[2] + m[7] * p[1] + m[8] * p[0];
++            }
++            row[2 * x] = MIN(255, MAX(0, (luma[0] + 256) >> 9));
++            row[2 * x + 1] = MIN(255, MAX(0, ((cb + 512) >> 10) + 128));
++            row[2 * x + 2] = MIN(255, MAX(0, (luma[1] + 256) >> 9));
++            row[2 * x + 3] = MIN(255, MAX(0, ((cr + 512) >> 10) + 128));
++        }
++        if (!scaler_write_bus(s, scaler_row(r[0x34 / 4], y, ds, ROUND_UP(dw * 2, 256), dtiled), row, dw * 2)) {
++            return false;
++        }
++    }
++    return true;
++}
++
+ /*
+  * NV12 to NV12, turned 90 degrees when the destination's orientation is the source's turned: how 4.x puts a
+  * decoded movie frame (VXD's 480x270 at stride 512) upright for the iPhone 4's portrait panel
+@@ -370,7 +431,7 @@ static void scaler_write(void *opaque, hwaddr off, uint64_t value, unsigned size
+             timer_del(s->done);
+             s->regs[3] |= 1;
+         }
+-        bool converted = scaler_convert(s) || scaler_rgb(s) || scaler_nv12(s);
++        bool converted = scaler_convert(s) || scaler_rgb(s) || scaler_nv12(s) || scaler_yuvs(s);
+         trace_ipod_scaler_transfer(s->iomem.addr, s->sid, s->regs[4], s->regs[5],
+                                   s->regs[9], s->regs[12], s->regs[13],
+                                   s->regs[16], converted);

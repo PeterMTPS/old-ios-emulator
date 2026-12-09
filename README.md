@@ -105,6 +105,11 @@ Run each from this folder (`wsl -d Ubuntu -- bash scripts/...`).
   the ramdisk is case-insensitive HFS+, which FirmwareKit's HFS+ writer does not write. On Linux the helper now
   takes the blocks of the Restore ramdisk's own (compressed) `restored_external` in place: those blocks become
   its data fork and the compression flag clears, so the catalog keeps every key.
+- **qemu-ios patch** (`patches/qemu-ios/0003-…`): from iOS 4 on, an app that goes to the background leaves a JPEG
+  snapshot of its screen, which SpringBoard shows when the app reopens. The picture goes through the M2 scaler from
+  RGB to packed 4:2:2 ('yuvs') for the JPEG block. The scaler model had no such path ("scaler: unsupported or invalid
+  transfer 00000006 -> 00000001"), so the picture kept its zeros, which decode as solid green: every reopened app
+  zoomed in through a green screen. It now converts with the matrix the guest programs.
 - **QEMU needs a crypto library** (`--enable-nettle`): the CDMA AES model uses QEMU's crypto API. Without one,
   AES-256 fails and iOS panics at root mount with "CDMA M2M error interrupt".
 - **Volumes**: off macOS, `--hfs writer` (FirmwareKit's own HFS+ writer instead of `hdiutil`/`diskutil`).
